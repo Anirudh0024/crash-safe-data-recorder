@@ -1,5 +1,6 @@
 import unittest
 import threading
+import time
 
 from recorder.ring_buffer import RingBuffer
 
@@ -79,6 +80,20 @@ class TestRingBuffer(unittest.TestCase):
 
         self.assertFalse(thread.is_alive())
         self.assertEqual(result, ["sensor_data"])
+
+    def test_get_timeout(self):
+
+        rb = RingBuffer(5)
+
+        start = time.monotonic()
+
+        result = rb.get(timeout=0.1)
+
+        elapsed = time.monotonic() - start
+
+        self.assertEqual(result, "TIMEOUT")
+        self.assertGreaterEqual(elapsed, 0.09)
+        self.assertLess(elapsed, 0.5)
 
 
 if __name__ == "__main__":
