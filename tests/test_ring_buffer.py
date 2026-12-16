@@ -1,4 +1,5 @@
 import unittest
+import threading
 
 from recorder.ring_buffer import RingBuffer
 
@@ -6,7 +7,6 @@ from recorder.ring_buffer import RingBuffer
 class TestRingBuffer(unittest.TestCase):
 
     def test_insert_and_remove(self):
-
         rb = RingBuffer(3)
 
         self.assertTrue(rb.put("A"))
@@ -16,7 +16,6 @@ class TestRingBuffer(unittest.TestCase):
         self.assertEqual(rb.get(), "B")
 
     def test_full_buffer_drops_new_item(self):
-
         rb = RingBuffer(2)
 
         self.assertTrue(rb.put("A"))
@@ -30,7 +29,6 @@ class TestRingBuffer(unittest.TestCase):
         self.assertEqual(rb.get(), "B")
 
     def test_wraparound(self):
-
         rb = RingBuffer(3)
 
         rb.put("A")
@@ -48,7 +46,6 @@ class TestRingBuffer(unittest.TestCase):
         self.assertEqual(rb.get(), "E")
 
     def test_close_and_drain(self):
-
         rb = RingBuffer(3)
 
         rb.put("A")
@@ -59,6 +56,29 @@ class TestRingBuffer(unittest.TestCase):
         self.assertEqual(rb.get(), "A")
         self.assertEqual(rb.get(), "B")
         self.assertIsNone(rb.get())
+
+    def test_consumer_waits_for_producer(self):
+        rb = RingBuffer(2)
+
+        result = []
+        consumer_started = threading.Event()
+
+        def consumer():
+            consumer_started.set()
+            item = rb.get()
+            result.append(item)
+
+        thread = threading.Thread(target=consumer)
+        thread.start()
+
+        self.assertTrue(consumer_started.wait(timeout=2))
+
+        rb.put("sensor_data")
+
+        thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result, ["sensor_data"])
 
 
 if __name__ == "__main__":
