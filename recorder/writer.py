@@ -29,14 +29,11 @@ class Writer:
 
             while True:
 
-                # Wait for a record for at most 100 milliseconds
                 record = self.ring_buffer.get(timeout=0.1)
 
-                # Buffer closed and completely empty
                 if record is None:
                     break
 
-                # Timeout: check pending records
                 if record == "TIMEOUT":
 
                     if records_since_sync > 0:
@@ -48,7 +45,6 @@ class Writer:
 
                     continue
 
-                # Convert dictionary into 32-byte binary data
                 binary_record = pack_record(
                     record["sensor_id"],
                     record["seq"],
@@ -61,22 +57,53 @@ class Writer:
                 self.records_written += 1
                 records_since_sync += 1
 
-                # Simulate slow disk if requested
-                if self.slow_disk_ms > 0:
-                    time.sleep(self.slow_disk_ms / 1000)
-
                 current_time = time.monotonic()
 
-                # Sync after 64 records or 100 milliseconds
+                # Sync immediately after 64 records or 100 ms.
                 if records_since_sync >= 64 or current_time - last_sync_time >= 0.1:
-
                     file.flush()
                     os.fsync(file.fileno())
 
                     records_since_sync = 0
                     last_sync_time = time.monotonic()
 
-            # Final sync after buffer is drained
+                # Simulate slow disk without missing the
+                # 100 ms synchronization deadline.
+                remaining_delay = self.slow_disk_ms / 1000
+
+                while remaining_delay > 0:
+
+                    if records_since_sync > 0:
+
+                        time_until_sync = 0.1 - (time.monotonic() - last_sync_time)
+
+                        if time_until_sync <= 0:
+                            file.flush()
+                            os.fsync(file.fileno())
+
+                            records_since_sync = 0
+                            last_sync_time = time.monotonic()
+                            continue
+
+                        sleep_time = min(remaining_delay, time_until_sync)
+
+                    else:
+                        sleep_time = remaining_delay
+
+                    time.sleep(sleep_time)
+                    remaining_delay -= sleep_time
+
+                    if (
+                        records_since_sync > 0
+                        and time.monotonic() - last_sync_time >= 0.1
+                    ):
+                        file.flush()
+                        os.fsync(file.fileno())
+
+                        records_since_sync = 0
+                        last_sync_time = time.monotonic()
+
+            # Final sync after draining the buffer.
             file.flush()
             os.fsync(file.fileno())
 

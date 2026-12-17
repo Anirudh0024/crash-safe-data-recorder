@@ -41,6 +41,56 @@ class TestSensors(unittest.TestCase):
 
         self.assertGreater(timestamp2, timestamp1)
 
+    def test_three_sensors_run_together(self):
+
+        rb = RingBuffer(1000)
+        counter = SequenceCounter()
+
+        start_time = time.monotonic_ns()
+
+        sensors = [
+            Sensor(1, 100, rb, start_time, counter),
+            Sensor(2, 10, rb, start_time, counter),
+            Sensor(3, 1, rb, start_time, counter),
+        ]
+
+        for sensor in sensors:
+            sensor.start()
+
+        time.sleep(2)
+
+        for sensor in sensors:
+            sensor.stop()
+
+        for sensor in sensors:
+            sensor.join()
+
+        rb.close()
+
+        records = []
+
+        while True:
+            record = rb.get()
+
+            if record is None:
+                break
+
+            records.append(record)
+
+        self.assertGreater(len(records), 0)
+
+        sequences = [record["seq"] for record in records]
+
+        self.assertEqual(sequences, list(range(len(records))))
+
+        timestamps = [record["timestamp_us"] for record in records]
+
+        self.assertEqual(timestamps, sorted(set(timestamps)))
+
+        sensor_ids = {record["sensor_id"] for record in records}
+
+        self.assertEqual(sensor_ids, {1, 2, 3})
+
 
 if __name__ == "__main__":
     unittest.main()
