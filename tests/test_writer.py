@@ -3,6 +3,7 @@ import tempfile
 import os
 import threading
 from unittest.mock import patch
+import time
 
 from recorder.ring_buffer import RingBuffer
 from recorder.writer import Writer
@@ -144,6 +145,67 @@ class TestWriter(unittest.TestCase):
             self.assertEqual(synced_file_sizes[-1], 65 * RECORD_SIZE)
 
             self.assertEqual(writer.records_written, 65)
+
+    def test_writer_syncs_within_deadline_under_slow_disk(self):
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+
+            file_path = os.path.join(temp_dir, "slow_test.log")
+
+            rb = RingBuffer(10)
+
+            # Add 3 records.
+            for seq in range(3):
+                rb.put(
+                    {
+                        "sensor_id": 1,
+                        "seq": seq,
+                        "timestamp_us": seq * 1000,
+                        "values": (1.0, 2.0, 3.0),
+                    }
+                )
+
+            rb.close()
+
+            # Simulate a slow disk: 250 ms delay per record.
+            writer = Writer(rb, file_path, slow_disk_ms=250)
+
+            write_times = []
+            sync_times = []
+
+            from recorder.writer import pack_record as original_pack_record
+
+            def timed_pack_record(*args, **kwargs):
+                write_times.append(time.monotonic())
+                return original_pack_record(*args, **kwargs)
+
+            def timed_fsync(file_descriptor):
+                sync_times.append(time.monotonic())
+
+            with patch(
+                "recorder.writer.pack_record", side_effect=timed_pack_record
+            ), patch("recorder.writer.os.fsync", side_effect=timed_fsync):
+                writer.start()
+                writer.join()
+
+            self.assertEqual(writer.records_written, 3)
+
+            # Every record must have a following fsync
+            # within the 100 ms deadline, allowing 50 ms
+            # for scheduling and test overhead.
+            for write_time in write_times:
+
+                following_syncs = [
+                    sync_time for sync_time in sync_times if sync_time >= write_time
+                ]
+
+                self.assertTrue(following_syncs, "Record was not followed by an fsync")
+
+                elapsed = following_syncs[0] - write_time
+
+                self.assertLessEqual(
+                    elapsed, 0.15, f"Record waited {elapsed:.3f}s for fsync"
+                )
 
 
 if __name__ == "__main__":
